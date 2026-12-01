@@ -1,7 +1,8 @@
 // ==UserScript==
 // @name                Boosteroid Optimizer Plus
 // @namespace           https://github.com/Derfogd
-// @version             6.1.3
+// @homepageURL         https://optimizerplus.github.io/
+// @version             6.1.4
 // @description         Advanced optimizations for Boosteroid: 4K resolution, AV1/HEVC codec, tuned bitrate, WebGPU zero-copy upscaling
 // @description:fr      Optimisations avancées pour Boosteroid : résolution 4K/8K, codec AV1/HEVC, bitrate optimisé, WebGPU zéro copie
 // @author              Derfog
@@ -41,7 +42,7 @@
 
     // Version shown in the menu. @version may carry an extra digit: Tampermonkey only
     // updates to a higher @version, and a fix shipped under the same name still needs one.
-    const SCRIPT_VERSION = '6.1.3';
+    const SCRIPT_VERSION = '6.1.4';
 
     // ENVIRONMENT DETECTION & PROFILING
 
@@ -719,6 +720,8 @@
                 videoEnhancement: 'Video Enhancement',
                 enableEnhancer: 'Enable Enhancer',
                 sharpness: 'Sharpness',
+                denoise: 'Denoise',
+                deband: 'Deband',
                 contrast: 'Contrast',
                 saturation: 'Saturation',
                 advancedFilters: 'Advanced Video Filters',
@@ -757,6 +760,8 @@
                 videoEnhancement: 'Amélioration vidéo',
                 enableEnhancer: 'Activer l\'enhancer',
                 sharpness: 'Netteté',
+                denoise: 'Réduction du bruit',
+                deband: 'Anti-banding',
                 contrast: 'Contraste',
                 saturation: 'Saturation',
                 advancedFilters: 'Filtres Vidéo Avancés',
@@ -2319,13 +2324,14 @@
     let streamMonitorInterval = null;
 
     // Calibration knob, tuned in a real session: localStorage.setItem('optimizer_playout_ms', '10') + reload
-    const PLAYOUT_MS = (() => {
+    const PLAYOUT_FORCED_MS = (() => {
         try {
             const v = parseFloat(localStorage.getItem('optimizer_playout_ms'));
             if (v >= 0 && v <= 200) return v;
         } catch (e) {}
-        return CONFIG.performance.playoutDelayHintMs;
+        return null;
     })();
+    const PLAYOUT_MS = PLAYOUT_FORCED_MS ?? CONFIG.performance.playoutDelayHintMs;
 
     function optimizeReceiverLatency(receiver) {
         if (!receiver || !CONFIG.performance.lowLatencyMode) return;
@@ -2335,13 +2341,19 @@
             // playoutDelayHint trade-off: 0 stutters on any jitter, unset lets Chrome grow the
             // buffer (mouse lag). ~30 ms absorbs micro-jitter. Tune via
             // CONFIG.performance.playoutDelayHintMs.
+            // Never adds delay on top of a lower value Boosteroid set itself (it asks for 0 ms);
+            // only the optimizer_playout_ms knob overrides it.
+            const hint = receiver.playoutDelayHint;
+            // Chrome applies whichever of playoutDelayHint (s) / jitterBufferTarget (ms) was set last
+            const jbt = receiver.jitterBufferTarget;
+            const site = [hint, typeof jbt === 'number' ? jbt / 1000 : null].filter((v) => v != null);
+            const lower = (s) => PLAYOUT_FORCED_MS === null && site.some((v) => v < s);
             if ('playoutDelayHint' in receiver && trackKind === 'video') {
-                const hint = receiver.playoutDelayHint;
                 if (hint != null && Math.abs(hint - PLAYOUT_MS / 1000) > 1e-6) siteDelay = Math.round(hint * 1000) + 'ms';
-                receiver.playoutDelayHint = PLAYOUT_MS / 1000;
+                if (!lower(PLAYOUT_MS / 1000)) receiver.playoutDelayHint = PLAYOUT_MS / 1000;
             } else if ('playoutDelayHint' in receiver && trackKind === 'audio') {
                 // Audio: 10 ms keeps it in sync with the video
-                receiver.playoutDelayHint = 0.01;
+                if (!lower(0.01)) receiver.playoutDelayHint = 0.01;
             }
 
             // Soft cap: bounds the buffer but lets the browser adapt below it
@@ -2351,7 +2363,9 @@
                     receiver.jitterBufferTarget = cap;
                 }
             }
-        } catch (e) {}
+        } catch (e) {
+            if (!optimizeReceiverLatency.warned) { optimizeReceiverLatency.warned = true; console.warn('[Optimizer+] Receiver latency tuning failed:', e); }
+        }
     }
 
     // Passive SDP munging: the script never dictates the bitrate (a floor above real
@@ -2401,37 +2415,43 @@
     //   3) the client offer lists H264 before AV1
     function enhanceSdpFromRealData(sdp, direction) {
         const newline = sdp.includes('\r\n') ? '\r\n' : '\n';
+        // Payload numbers are negotiated, never fixed: read them from the SDP itself
+        const ptOf = (re) => (sdp.match(re) || [])[1];
+        const opusPt = ptOf(/a=rtpmap:(\d+) opus\/48000/i);
+        const av1Pt = ptOf(/a=rtpmap:(\d+) AV1\/90000/i);
+        const av1RtxPt = av1Pt && ptOf(new RegExp(`a=fmtp:(\\d+) apt=${av1Pt}(?!\\d)`));
 
         // 1) Audio: restore stereo + high bitrate
-        sdp = sdp.replace(
-            /a=fmtp:111 ([^\r\n]*)/g,
+        if (opusPt) sdp = sdp.replace(
+            new RegExp(`a=fmtp:${opusPt} ([^\\r\\n]*)`, 'g'),
             (match, params) => {
                 let p = params;
                 if (!p.includes('stereo=')) p += ';stereo=1';
                 if (!p.includes('sprop-stereo=')) p += ';sprop-stereo=1';
                 if (!p.includes('maxaveragebitrate=')) p += ';maxaveragebitrate=510000';
                 if (!p.includes('maxplaybackrate=')) p += ';maxplaybackrate=48000';
-                return `a=fmtp:111 ${p}`;
+                return `a=fmtp:${opusPt} ${p}`;
             }
         );
 
         // 2) AV1: inject fmtp when the answer lacks it (decoder defaults may cap resolution or framerate)
-        if (sdp.includes('a=rtpmap:45 AV1') && !sdp.includes('a=fmtp:45 ')) {
+        if (av1Pt && !sdp.includes(`a=fmtp:${av1Pt} `)) {
             sdp = sdp.replace(
-                /(a=rtpmap:45 AV1\/90000)/g,
-                `$1${newline}a=fmtp:45 level-idx=13;profile=0;tier=0`
+                new RegExp(`(a=rtpmap:${av1Pt} AV1\\/90000)`, 'gi'),
+                `$1${newline}a=fmtp:${av1Pt} level-idx=13;profile=0;tier=0`
             );
         }
 
         // 3) Offer: put AV1 first, only when the hardware really decodes it
-        if (direction === 'offer' && SmartCodecSelector.hardware?.['video/AV1']) {
+        if (av1Pt && direction === 'offer' && SmartCodecSelector.hardware?.['video/AV1']) {
+            const first = [av1Pt, av1RtxPt].filter(Boolean);
             sdp = sdp.replace(
                 /(m=video \d+ [A-Z/]+ )(\d[\d ]*)/g,
                 (match, prefix, payloads) => {
                     const pts = payloads.trim().split(/\s+/);
-                    // AV1 (45) and its RTX (46) first
-                    const av1 = pts.filter(p => p === '45' || p === '46');
-                    const rest = pts.filter(p => p !== '45' && p !== '46');
+                    // AV1 and its RTX first
+                    const av1 = pts.filter(p => first.includes(p));
+                    const rest = pts.filter(p => !first.includes(p));
                     if (av1.length > 0) {
                         return prefix + [...av1, ...rest].join(' ');
                     }
@@ -2626,7 +2646,7 @@
                         // NACK + PLI + transport-cc: retransmission recovers lost packets, so congestion
                         // control does not cut the bitrate on a one-off loss
                         modifiedSdp = modifiedSdp.replace(
-                            /(m=video[\s\S]*?)(?=m=|$)/g,
+                            /(m=video[\s\S]*?)(?=\r?\nm=|$)/g,
                             (videoSection) => {
                                 const ptMatch = videoSection.match(/m=video \d+ [A-Z/]+ (\d+)/);
                                 if (ptMatch) {
@@ -2701,11 +2721,13 @@
                         get: () => userOntrack,
                         set: (handler) => {
                             userOntrack = handler;
+                            // Site handler first: its own delay setting is then visible to the min rule
                             const wrapped = function (event) {
-                                if (event.receiver) {
-                                    optimizeReceiverLatency(event.receiver);
+                                try {
+                                    if (handler) handler.call(this, event);
+                                } finally {
+                                    if (event.receiver) optimizeReceiverLatency(event.receiver);
                                 }
-                                if (handler) handler.call(this, event);
                             };
                             originalOntrack.set.call(pc, handler ? wrapped : null);
                         },

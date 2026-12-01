@@ -1,5 +1,13 @@
 # Changelog - Boosteroid Optimizer Plus
 
+## v6.1.4 - Moins de latence d'affichage
+
+- **Délai d'affichage.** Boosteroid règle lui-même le délai d'affichage du flux à 0 ms ; le script le remettait à 30 ms toutes les 5 secondes, ce qui pouvait ajouter jusqu'à 30 ms de latence. Le script ne remonte plus jamais un délai plus bas que celui choisi par Boosteroid (`playoutDelayHint` comme `jitterBufferTarget`). Pour forcer une valeur sur un réseau instable : `localStorage.setItem('optimizer_playout_ms', '30')` puis recharger.
+- **Codecs.** Les numéros d'Opus, d'AV1 et de son RTX sont lus dans le SDP au lieu d'être fixés (111, 45, 46) : le script ne modifie plus le mauvais codec si ces numéros changent.
+- **SDP.** Le découpage de la section vidéo pouvait s'arrêter au milieu d'une ligne et dupliquer des lignes `rtcp-fb`.
+- **Libellés.** « Denoise » et « Deband » s'affichaient en `denoise` et `deband`.
+- **Page d'accueil.** Le lien « Page d'accueil » de Tampermonkey ouvre maintenant https://optimizerplus.github.io/.
+
 ## v6.1.3 - Bouton d'étirement
 
 - **Bouton « Étirement » décoché alors que l'étirement est actif.** Boosteroid recrée son menu au passage en plein écran ; le bouton était recréé sans son état. Il reprend maintenant l'état réel, comme les autres boutons.
