@@ -1,0 +1,12 @@
+# Graph only the prod script and docs: old versions and copies duplicate every node
+Boosteroid.Optimizer.Plus.by.Derfog-*.user.js
+Boosteroid Optimizer Plus by Derfog-*.user.js
+Boosteroid-Optimizer-Plus.BACKUP-*.user.js
+Boosteroid-Optimizer-Plus.dev.user.js
+boosteroid_spy.user.js
+Boosteroid-Stream-Inspector.user.js
+v3.7.2.js
+*.patch
+Assets/
+optimizerplus.github.io-main/
+.claude/
