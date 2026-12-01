@@ -19,3 +19,7 @@ Thumbs.db
 *.backup
 # Private dev build (console report on) - never publish
 *.dev.user.js
+.env
+.env.*
+!.env.example
+graphify-out/
