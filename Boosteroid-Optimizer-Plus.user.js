@@ -719,6 +719,8 @@
                 videoEnhancement: 'Video Enhancement',
                 enableEnhancer: 'Enable Enhancer',
                 sharpness: 'Sharpness',
+                denoise: 'Denoise',
+                deband: 'Deband',
                 contrast: 'Contrast',
                 saturation: 'Saturation',
                 advancedFilters: 'Advanced Video Filters',
@@ -757,6 +759,8 @@
                 videoEnhancement: 'Amélioration vidéo',
                 enableEnhancer: 'Activer l\'enhancer',
                 sharpness: 'Netteté',
+                denoise: 'Réduction du bruit',
+                deband: 'Anti-banding',
                 contrast: 'Contraste',
                 saturation: 'Saturation',
                 advancedFilters: 'Filtres Vidéo Avancés',
@@ -2339,7 +2343,10 @@
             // Never adds delay on top of a lower value Boosteroid set itself (it asks for 0 ms);
             // only the optimizer_playout_ms knob overrides it.
             const hint = receiver.playoutDelayHint;
-            const lower = (s) => PLAYOUT_FORCED_MS === null && hint != null && hint < s;
+            // Chrome applies whichever of playoutDelayHint (s) / jitterBufferTarget (ms) was set last
+            const jbt = receiver.jitterBufferTarget;
+            const site = [hint, typeof jbt === 'number' ? jbt / 1000 : null].filter((v) => v != null);
+            const lower = (s) => PLAYOUT_FORCED_MS === null && site.some((v) => v < s);
             if ('playoutDelayHint' in receiver && trackKind === 'video') {
                 if (hint != null && Math.abs(hint - PLAYOUT_MS / 1000) > 1e-6) siteDelay = Math.round(hint * 1000) + 'ms';
                 if (!lower(PLAYOUT_MS / 1000)) receiver.playoutDelayHint = PLAYOUT_MS / 1000;
@@ -2355,7 +2362,9 @@
                     receiver.jitterBufferTarget = cap;
                 }
             }
-        } catch (e) {}
+        } catch (e) {
+            if (!optimizeReceiverLatency.warned) { optimizeReceiverLatency.warned = true; console.warn('[Optimizer+] Receiver latency tuning failed:', e); }
+        }
     }
 
     // Passive SDP munging: the script never dictates the bitrate (a floor above real
@@ -2636,7 +2645,7 @@
                         // NACK + PLI + transport-cc: retransmission recovers lost packets, so congestion
                         // control does not cut the bitrate on a one-off loss
                         modifiedSdp = modifiedSdp.replace(
-                            /(m=video[\s\S]*?)(?=m=|$)/g,
+                            /(m=video[\s\S]*?)(?=\r?\nm=|$)/g,
                             (videoSection) => {
                                 const ptMatch = videoSection.match(/m=video \d+ [A-Z/]+ (\d+)/);
                                 if (ptMatch) {
@@ -2711,11 +2720,13 @@
                         get: () => userOntrack,
                         set: (handler) => {
                             userOntrack = handler;
+                            // Site handler first: its own delay setting is then visible to the min rule
                             const wrapped = function (event) {
-                                if (event.receiver) {
-                                    optimizeReceiverLatency(event.receiver);
+                                try {
+                                    if (handler) handler.call(this, event);
+                                } finally {
+                                    if (event.receiver) optimizeReceiverLatency(event.receiver);
                                 }
-                                if (handler) handler.call(this, event);
                             };
                             originalOntrack.set.call(pc, handler ? wrapped : null);
                         },
