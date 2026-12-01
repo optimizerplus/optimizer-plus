@@ -1,5 +1,12 @@
 # Changelog - Boosteroid Optimizer Plus
 
+## v6.1.5 - Souris plus réactive
+
+- **Délai d'envoi de la souris.** En jeu, Boosteroid retenait chaque mouvement de souris 8 ms avant de l'envoyer. Ce délai est supprimé.
+- **Souris raw.** Chrome ne transmet `mousemove` qu'une fois par image affichée (jusqu'à 16 ms d'attente à 60 Hz). En mode souris relative (jeux de tir, caméra libre), le script envoie les mouvements dès que la souris les signale (`pointerrawupdate`), avec 250 envois par seconde au maximum. Les menus et le curseur visible ne changent pas. Pour désactiver : `localStorage.setItem('optimizer_rawmouse', '0')` puis recharger.
+- **Diagnostic réseau.** La mesure `rtt` du journal lit la paire de connexion réellement utilisée et affiche le type de chemin, l'adresse du serveur et le protocole (UDP ou TCP, relais ou direct).
+- **Diagnostic GPU.** Le temps de rendu GPU est mesuré sur tous les chemins de rendu, y compris la réduction 4K vers 1080p.
+
 ## v6.1.4 - Moins de latence d'affichage
 
 - **Délai d'affichage.** Boosteroid règle lui-même le délai d'affichage du flux à 0 ms ; le script le remettait à 30 ms toutes les 5 secondes, ce qui pouvait ajouter jusqu'à 30 ms de latence. Le script ne remonte plus jamais un délai plus bas que celui choisi par Boosteroid (`playoutDelayHint` comme `jitterBufferTarget`). Pour forcer une valeur sur un réseau instable : `localStorage.setItem('optimizer_playout_ms', '30')` puis recharger.

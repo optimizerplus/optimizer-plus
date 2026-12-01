@@ -2,7 +2,7 @@
 // @name                Boosteroid Optimizer Plus
 // @namespace           https://github.com/Derfogd
 // @homepageURL         https://optimizerplus.github.io/
-// @version             6.1.4
+// @version             6.1.5
 // @description         Advanced optimizations for Boosteroid: 4K resolution, AV1/HEVC codec, tuned bitrate, WebGPU zero-copy upscaling
 // @description:fr      Optimisations avancées pour Boosteroid : résolution 4K/8K, codec AV1/HEVC, bitrate optimisé, WebGPU zéro copie
 // @author              Derfog
@@ -42,7 +42,7 @@
 
     // Version shown in the menu. @version may carry an extra digit: Tampermonkey only
     // updates to a higher @version, and a fix shipped under the same name still needs one.
-    const SCRIPT_VERSION = '6.1.4';
+    const SCRIPT_VERSION = '6.1.5';
 
     // ENVIRONMENT DETECTION & PROFILING
 
@@ -2514,12 +2514,18 @@
     function reportStreamStats(pc) {
         if (DEV_BUILD) { try { reportGeometry(); } catch (e) { report('[Optimizer+] [Render] ' + e.message); } }
         pc.getStats().then((stats) => {
-            let rtt = '?', v = null;
+            let rtt = '?ms', v = null, pairId = null;
             stats.forEach((s) => {
-                if (s.type === 'candidate-pair' && s.state === 'succeeded' && typeof s.currentRoundTripTime === 'number') rtt = Math.round(s.currentRoundTripTime * 1000);
+                if (s.type === 'transport' && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId;
                 if (s.type === 'inbound-rtp' && s.kind === 'video') v = s;
             });
             if (!v) return;
+            // The pair the media actually uses: other succeeded pairs (a relay, say) have their own rtt
+            const pair = pairId && stats.get(pairId);
+            if (pair && typeof pair.currentRoundTripTime === 'number') {
+                const local = stats.get(pair.localCandidateId) || {}, remote = stats.get(pair.remoteCandidateId) || {};
+                rtt = `${Math.round(pair.currentRoundTripTime * 1000)}ms (${local.candidateType || '?'}${local.relayProtocol ? '/' + local.relayProtocol : ''} -> ${remote.candidateType || '?'} ${remote.address || '?'} ${local.protocol || '?'})`;
+            }
             const p = pc._optPrev;
             pc._optPrev = v;
             if (!p || v.timestamp <= p.timestamp) return;
@@ -2542,7 +2548,7 @@
             if (!DEV_BUILD || (n > 6 && n % 12 !== 0 && !changed && !degraded)) return;
 
             if (n === 1) {
-                report(`[Optimizer+] v${SCRIPT_VERSION} | ${ENV_PROFILE.summary()} | screen ${_realScreen.width}x${_realScreen.height}@${+_realScreen.pixelRatio.toFixed(2)} | worker ${WORKER_RENDERER ? 'on' : 'off'} | upscale ${UPSCALE ? 'on' : 'off'} | playout ${PLAYOUT_MS}ms | ${SmartCodecSelector.describe()}`);
+                report(`[Optimizer+] v${SCRIPT_VERSION} | ${ENV_PROFILE.summary()} | screen ${_realScreen.width}x${_realScreen.height}@${+_realScreen.pixelRatio.toFixed(2)} | worker ${WORKER_RENDERER ? 'on' : 'off'} | upscale ${UPSCALE ? 'on' : 'off'} | playout ${PLAYOUT_MS}ms | mouse delay ${typeof EventHandler === 'object' ? EventHandler.lowLatencyMouseMoveDelayMs : '?'}ms raw ${rawMouseOn ? 'on' : 'off'} | ${SmartCodecSelector.describe()}`);
             }
             const codec = stats.get(v.codecId)?.mimeType?.replace('video/', '') || '?';
             const hw = v.powerEfficientDecoder === undefined ? '' : (v.powerEfficientDecoder ? ' hw' : ' SOFTWARE');
@@ -2557,7 +2563,7 @@
                 ` | lost +${d('packetsLost')} nack +${d('nackCount')}` +
                 ` | freezes +${d('freezeCount')}${v.qpSum !== undefined && decoded > 0 ? ` | qp ${Math.round(d('qpSum') / decoded)}` : ''}` +
                 ` | jitterBuf ${emitted > 0 ? Math.round(d('jitterBufferDelay') / emitted * 1000) : '?'}ms${siteDelay ? ` (site asked ${siteDelay})` : ''}` +
-                ` | rtt ${rtt}ms | display ${displayHz || '?'}Hz` +
+                ` | rtt ${rtt} | display ${displayHz || '?'}Hz` +
                 ` | ${render}`);
         }).catch(() => {});
     }
@@ -2896,6 +2902,40 @@
 
     }
 
+    // Raw mouse: Chrome holds mousemove until the next frame (up to 16 ms at 60 Hz), while
+    // pointerrawupdate fires as soon as the mouse reports. In-game relative mode only (shooters):
+    // there Boosteroid's in-stream menu bridge is off and every move goes to the game.
+    // Kill switch: localStorage.setItem('optimizer_rawmouse', '0') + reload.
+    const RAW_MOUSE_GAP_MS = 4;  // at most 250 sends a second, whatever the mouse polling rate
+    let rawMouseOn = false;
+
+    function hookRawMouse() {
+        try { if (localStorage.getItem('optimizer_rawmouse') === '0') return; } catch (e) { /* storage blocked: keep on */ }
+        if (!('onpointerrawupdate' in window) || typeof CursorModeManager !== 'object' ||
+            typeof CursorModeManager.shouldUseLowLatencyRelativeMouseMove !== 'function') return;
+        const update = EventHandler.updatePosition;
+        const relative = () => CursorModeManager.shouldUseLowLatencyRelativeMouseMove();
+        // Boosteroid binds this property when the session starts (after this runs), so its
+        // frame-aligned moves are dropped in relative mode instead of being counted twice
+        EventHandler.updatePosition = (e) => {
+            if (!(e && (e.type === 'mousemove' || e.type === 'pointermove') && relative())) update(e);
+        };
+        let next = 0;
+        document.addEventListener('pointerrawupdate', (e) => {
+            if (e.pointerType !== 'mouse' || !relative()) return;
+            // First move after a pause leaves at once; moves inside the gap join the pending send
+            if (!EventHandler._mouseMoveTimer) {
+                const now = performance.now(), at = Math.max(now, next);
+                EventHandler.lowLatencyMouseMoveDelayMs = at - now;
+                next = at + RAW_MOUSE_GAP_MS;
+            }
+            update(e);
+            EventHandler.lowLatencyMouseMoveDelayMs = 0;
+        }, true);
+        rawMouseOn = true;
+        console.log('[Optimizer+] Raw mouse input on (pointerrawupdate)');
+    }
+
     // HOOK PERFORMANCE
 
     function hookPerformance() {
@@ -2915,6 +2955,18 @@
             if (windowCtx.webkitAudioContext) windowCtx.webkitAudioContext = WrappedAudioContext;
             console.log('[Optimizer+] AudioContext latency optimization active (latencyHint: interactive)');
         }
+
+        // Boosteroid's catch-events.js holds in-game mouse moves for 8 ms before sending them.
+        // Chrome already delivers at most one mousemove per frame, so that wait only adds delay.
+        document.addEventListener('DOMContentLoaded', () => {
+            try {
+                if (typeof EventHandler === 'object' && EventHandler.lowLatencyMouseMoveDelayMs > 0) {
+                    EventHandler.lowLatencyMouseMoveDelayMs = 0;
+                    console.log('[Optimizer+] Mouse send delay 8 ms -> 0 ms');
+                    hookRawMouse();
+                }
+            } catch (e) { /* page without Boosteroid's input handler */ }
+        });
 
         console.log('[Optimizer+] Hooks performance install\u00E9s');
     }
@@ -4224,8 +4276,10 @@ fn fs_rcas(input: VertexOutput) -> @location(0) vec4f {
                 });
             }
         }
-        // Every 30th upscaled frame is timed on the GPU itself
-        const timed = upscale && g.querySet && ++g.tick % 30 === 0 && g.readBuffer.mapState === 'unmapped';
+        // Every 30th frame is timed on the GPU itself
+        const timed = g.querySet && ++g.tick % 30 === 0 && g.readBuffer.mapState === 'unmapped';
+        const begin = timed ? { querySet: g.querySet, beginningOfPassWriteIndex: 0 } : undefined;
+        const end = timed ? { querySet: g.querySet, endOfPassWriteIndex: 1 } : undefined;
         const encoder = device.createCommandEncoder();
         const run = (view, pipeline, group, timestampWrites) => {
             const pass = encoder.beginRenderPass({
@@ -4238,14 +4292,14 @@ fn fs_rcas(input: VertexOutput) -> @location(0) vec4f {
             pass.end();
         };
         if (upscale) {
-            run(g.midView, copy ? g.flatMidPipeline : g.midPipeline, bindGroup, timed ? { querySet: g.querySet, beginningOfPassWriteIndex: 0 } : undefined);
+            run(g.midView, copy ? g.flatMidPipeline : g.midPipeline, bindGroup, begin);
             run(g.upView, g.easuPipeline, g.easuGroup);
-            run(target.createView(), g.rcasPipeline, g.rcasGroup, timed ? { querySet: g.querySet, endOfPassWriteIndex: 1 } : undefined);
+            run(target.createView(), g.rcasPipeline, g.rcasGroup, end);
         } else if (minify) {
-            run(g.downView, copy ? g.flatDownPipeline : g.downPipeline, bindGroup);
-            run(target.createView(), g.flatPipeline, g.flatGroup);
+            run(g.downView, copy ? g.flatDownPipeline : g.downPipeline, bindGroup, begin);
+            run(target.createView(), g.flatPipeline, g.flatGroup, end);
         } else {
-            run(target.createView(), copy ? g.flatPipeline : g.pipeline, bindGroup);
+            run(target.createView(), copy ? g.flatPipeline : g.pipeline, bindGroup, timed ? { ...begin, ...end } : undefined);
         }
         if (timed) {
             encoder.resolveQuerySet(g.querySet, 0, 2, g.resolveBuffer, 0);
@@ -4265,7 +4319,8 @@ fn fs_rcas(input: VertexOutput) -> @location(0) vec4f {
                 g.readBuffer.unmap();
                 if (ms < 0 || ms > 1000) return;
                 g.gpuMs = ms;
-                g.slow = ms > g.interval * 0.5 ? g.slow + 1 : 0;
+                // Only upscaling can be stopped, so only its passes count toward the guard
+                g.slow = upscale && ms > g.interval * 0.5 ? g.slow + 1 : 0;
                 if (g.slow >= 10) g.upscaleOff = true;
             }).catch(() => {});
         }
