@@ -1,5 +1,9 @@
 # Changelog - Boosteroid Optimizer Plus
 
+## v6.1.2 - Correctif du mode étirement
+
+- **Mode étirement (sans bordures).** Le CSS ciblait toutes les classes contenant `stream`, `video` ou `player` : le menu de Boosteroid (bloc « Diffuser votre partie ») passait en plein écran, laissait un espace blanc et cachait le bouton. La remise à zéro des `transform` sur tout `#app` déformait la barre de Boosteroid. Seuls la vidéo et le canvas de rendu sont maintenant étirés, et les `transform` ne sont annulés que sur les conteneurs de la vidéo.
+
 ## v6.1.1 - Rendu hors main thread, latence souris, résolution exacte, nettoyage
 
 Remplace la v6.1.0 publiée le matin du même jour.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name                Boosteroid Optimizer Plus
 // @namespace           https://github.com/Derfogd
-// @version             6.1.1.1
+// @version             6.1.2
 // @description         Advanced optimizations for Boosteroid: 4K resolution, AV1/HEVC codec, tuned bitrate, WebGPU zero-copy upscaling
 // @description:fr      Optimisations avancées pour Boosteroid : résolution 4K/8K, codec AV1/HEVC, bitrate optimisé, WebGPU zéro copie
 // @author              Derfog
@@ -41,7 +41,7 @@
 
     // Version shown in the menu. @version may carry an extra digit: Tampermonkey only
     // updates to a higher @version, and a fix shipped under the same name still needs one.
-    const SCRIPT_VERSION = '6.1.1';
+    const SCRIPT_VERSION = '6.1.2';
 
     // ENVIRONMENT DETECTION & PROFILING
 
