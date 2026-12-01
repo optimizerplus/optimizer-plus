@@ -1,5 +1,9 @@
 # Changelog - Boosteroid Optimizer Plus
 
+## v6.1.3 - Bouton d'étirement
+
+- **Bouton « Étirement » décoché alors que l'étirement est actif.** Boosteroid recrée son menu au passage en plein écran ; le bouton était recréé sans son état. Il reprend maintenant l'état réel, comme les autres boutons.
+
 ## v6.1.2 - Correctif du mode étirement
 
 - **Mode étirement (sans bordures).** Le CSS ciblait toutes les classes contenant `stream`, `video` ou `player` : le menu de Boosteroid (bloc « Diffuser votre partie ») passait en plein écran, laissait un espace blanc et cachait le bouton. La remise à zéro des `transform` sur tout `#app` déformait la barre de Boosteroid. Seuls la vidéo et le canvas de rendu sont maintenant étirés, et les `transform` ne sont annulés que sur les conteneurs de la vidéo.
